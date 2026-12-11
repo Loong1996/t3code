@@ -1,0 +1,148 @@
+name: Temporary PR 28859 Windows build
+
+on:
+  push:
+    branches:
+      - preview/pr-28859-local-delegation
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: temporary-pr-28859-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  validate:
+    name: Validate merged change
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          fetch-depth: 0
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Fetch upstream main
+        shell: bash
+        run: |
+          git remote add upstream https://github.com/pingdotgg/t3code.git
+          git fetch --no-tags upstream main
+
+      - name: Setup dependencies
+        uses: ./.github/actions/setup-ci-deps
+
+      - name: Check changed files
+        run: vp run check:changed upstream/main --compact
+
+  build-windows:
+    name: Build Windows x64 installer
+    needs: validate
+    runs-on: windows-2025
+    timeout-minutes: 90
+    permissions:
+      contents: write
+    env:
+      VERSION: 0.1.16-pr.28859.${{ github.run_number }}.${{ github.run_attempt }}
+      TAG: v0.1.16-pr.28859.${{ github.run_number }}.${{ github.run_attempt }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+
+      - name: Setup Vite+
+        uses: voidzero-dev/setup-vp@250f29ce396baf5e8f24498e17c0dfdebabc26eb # v1.15.0
+        with:
+          node-version-file: package.json
+          cache: false
+          run-install: false
+
+      - name: Resolve package cache
+        id: package-cache
+        shell: pwsh
+        run: '"path=$(vp pm cache dir)" >> $env:GITHUB_OUTPUT'
+
+      - name: Restore package cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.package-cache.outputs.path }}
+          key: temporary-pr-28859-windows-v1-${{ hashFiles('pnpm-lock.yaml') }}
+
+      - name: Install dependencies
+        shell: pwsh
+        run: vp install --filter '@t3tools/desktop...' --filter 't3...' --filter '@t3tools/scripts...'
+
+      - name: Setup Rust
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: stable
+          targets: x86_64-pc-windows-msvc
+
+      - name: Build unsigned installer
+        shell: pwsh
+        run: |
+          vp run dist:desktop:artifact --platform win --target nsis --arch x64 --build-version $env:VERSION --verbose
+
+      - name: Create checksum
+        shell: pwsh
+        run: |
+          $installer = Get-ChildItem release -Filter '*.exe' -File | Select-Object -First 1
+          if (-not $installer) { throw 'The build produced no Windows installer.' }
+          $hash = (Get-FileHash $installer.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  $($installer.Name)" | Set-Content release/SHA256SUMS-pr28859.txt -Encoding utf8
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t3-code-pr-28859-windows-x64
+          path: |
+            release/*.exe
+            release/SHA256SUMS-pr28859.txt
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
+
+      - name: Create draft prerelease
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $assets = @(Get-ChildItem release -Filter '*.exe' -File | ForEach-Object FullName)
+          $assets += (Resolve-Path release/SHA256SUMS-pr28859.txt).Path
+          $notesPath = Join-Path $env:RUNNER_TEMP 'pr-28859-release-notes.md'
+          @"
+          ## Unofficial temporary test build
+
+          This draft build is based on pingdotgg/t3code main at 0cd275aea9 and merges upstream PR [#28859](https://github.com/pingdotgg/t3code/pull/28859), which enables a local delegated task to run in another T3 project.
+
+          - Windows x64 only
+          - Unsigned: Windows SmartScreen may warn before installation
+          - Preview version: excluded from T3 Code's stable and nightly update feeds
+          - WSL runtime is not bundled; use the native Windows backend for this test build
+          - Source commit: $env:GITHUB_SHA
+          - Validation and packaging run: $env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/actions/runs/$env:GITHUB_RUN_ID
+
+          This is not an official pingdotgg/t3code release.
+          "@ | Set-Content $notesPath -Encoding utf8
+
+          $arguments = @(
+            'release', 'create', $env:TAG
+          ) + $assets + @(
+            '--repo', $env:GITHUB_REPOSITORY,
+            '--target', $env:GITHUB_SHA,
+            '--title', "Unofficial PR #28859 Windows test build ($env:VERSION)",
+            '--notes-file', $notesPath,
+            '--prerelease',
+            '--draft'
+          )
+          & gh @arguments
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed with exit code $LASTEXITCODE" }
