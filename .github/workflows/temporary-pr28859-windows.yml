@@ -14,8 +14,10 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  VERSION: 0.1.16-pr.28859.${{ github.run_number }}.${{ github.run_attempt }}
-  TAG: v0.1.16-pr.28859.${{ github.run_number }}.${{ github.run_attempt }}
+  VERSION: 0.1.17-pr.28859.6183.${{ github.run_number }}.${{ github.run_attempt }}
+  TAG: v0.1.17-pr.28859.6183.${{ github.run_number }}.${{ github.run_attempt }}
+  NIGHTLY_SHA: 9399eccfe4076de1f74151ce0f837a3a05ff8f28
+  PR_SHA: be4a541f89bac6a661dcc185b8c8e2b40769fbe2
 
 jobs:
   validate:
@@ -32,17 +34,17 @@ jobs:
             !/.repos/
           sparse-checkout-cone-mode: false
 
-      - name: Fetch upstream main
+      - name: Verify nightly and PR ancestry
         shell: bash
         run: |
-          git remote add upstream https://github.com/pingdotgg/t3code.git
-          git fetch --no-tags upstream main
+          git merge-base --is-ancestor "$NIGHTLY_SHA" HEAD
+          git merge-base --is-ancestor "$PR_SHA" HEAD
 
       - name: Setup dependencies
         uses: ./.github/actions/setup-ci-deps
 
       - name: Check changed files
-        run: vp run check:changed upstream/main --compact
+        run: vp run check:changed "$NIGHTLY_SHA" --compact
 
   build-windows:
     name: Cross-build Windows x64 installer
@@ -178,7 +180,7 @@ jobs:
           cat > "$RUNNER_TEMP/pr-28859-release-notes.md" <<EOF
           ## Unofficial temporary test build
 
-          This draft build is based on pingdotgg/t3code main at 0cd275aea9 and merges upstream PR [#28859](https://github.com/pingdotgg/t3code/pull/28859), which enables a local delegated task to run in another T3 project.
+          This build combines [v0.1.17-nightly.20261214.6183](https://github.com/pingdotgg/t3code/releases/tag/v0.1.17-nightly.20261214.6183) ($NIGHTLY_SHA) with [PR #28859](https://github.com/pingdotgg/t3code/pull/28859) ($PR_SHA) for local cross-project delegation.
 
           - Windows x64 only
           - Unsigned: Windows SmartScreen may warn before installation

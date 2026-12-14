@@ -20,6 +20,8 @@ import {
   type ServerProvider,
   ThreadId,
 } from "@t3tools/contracts";
+import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -39,7 +41,6 @@ import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
@@ -222,6 +223,8 @@ describe("orchestrator MCP toolkit", () => {
       const transcript = yield* CodexOrchestratorReplayHarness.decodeTranscript(
         materializeReplayTranscriptWorkspace(rawTranscript, cwd),
       );
+      const parentWake =
+        yield* Deferred.make<ProviderContinuationRequests.ProviderContinuationRequest>();
       const layerOrchestrator = ProviderReplayHarness.layerProviderReplay(
         {
           name: "delegated-task-status/codex",
@@ -230,7 +233,17 @@ describe("orchestrator MCP toolkit", () => {
           runtimePolicyOverride: { cwd },
         },
         CodexOrchestratorReplayHarness,
-      ).pipe(Layer.provideMerge(ProviderContinuationRequests.layer));
+        // Capture the wake without starting a turn beyond the recorded transcript.
+        {
+          continuationRequests: Layer.succeed(
+            ProviderContinuationRequests.ProviderContinuationRequests,
+            {
+              offer: (request) => Deferred.succeed(parentWake, request).pipe(Effect.asVoid),
+              take: Effect.never,
+            },
+          ),
+        },
+      );
       // SQL spans carry no bound parameters, so this records which thread each tool read.
       const threadRecordReads: Array<{
         readonly threadId: ThreadId;
@@ -440,8 +453,7 @@ describe("orchestrator MCP toolkit", () => {
               }),
             ),
           );
-        const wakeRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
-        const wake = yield* wakeRequests.take;
+        const wake = yield* Deferred.await(parentWake);
         expect(wake.threadId).toBe(parentThreadId);
         expect(wake.delivery).toBe("message_text");
         const parent = yield* orchestrator.getThreadProjection(parentThreadId);
