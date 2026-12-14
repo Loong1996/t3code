@@ -44,7 +44,7 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
 
       - name: Check changed files
-        run: vp run check:changed "$NIGHTLY_SHA" --compact
+        run: vp run check:changed "$NIGHTLY_SHA"
 
   build-windows:
     name: Cross-build Windows x64 installer

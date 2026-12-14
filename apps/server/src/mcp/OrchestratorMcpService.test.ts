@@ -4215,15 +4215,15 @@ describe("OrchestratorMcpService provider resolution", () => {
             expected: { instanceId: peerId, model: inherited.model },
           },
           {
-            name: "a retry resolves the default from the provider's own order, not the user's star",
-            retry: true,
+            name: "a retry keeps the accepted model after favorites change",
+            accepted: { instanceId: peerId, model: inherited.model },
             settings: { favorites: [{ provider: peerId, model: "peer-third" }] },
             target: { providerInstanceId: peerId },
             expected: { instanceId: peerId, model: inherited.model },
           },
           {
             name: "a retry is not refused for options its model no longer accepts",
-            retry: true,
+            accepted: { instanceId: codexInstanceId, model: "ultracode-model" },
             target: { model: "ultracode-model", options: { effort: "low" } },
             expected: { instanceId: codexInstanceId, model: "ultracode-model" },
           },
@@ -4294,7 +4294,13 @@ describe("OrchestratorMcpService provider resolution", () => {
             NodeServices.layer,
             NodeCrypto.layer,
             Layer.mock(ThreadManagementService.ThreadManagementService)({
-              hasReceipt: () => Effect.succeed("retry" in testCase),
+              hasReceipt: () => Effect.succeed("accepted" in testCase),
+              getThreadShell: (id) =>
+                Effect.succeed(
+                  "accepted" in testCase
+                    ? { ...liveThreadShell(id), modelSelection: testCase.accepted }
+                    : null,
+                ),
               assertProviderInstanceEnabled: () => Effect.void,
               getThreadRecords: (threadId) =>
                 Effect.succeed(
